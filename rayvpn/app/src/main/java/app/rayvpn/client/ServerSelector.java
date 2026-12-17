@@ -165,8 +165,10 @@ public final class ServerSelector {
 
     /**
      * Drops exact duplicates (same transport, same credentials, same everything except the
-     * name) and orders what is left: recently working servers first, recently failing ones
-     * last, everything else in list order.
+     * name) and orders what is left: shared server rank first (from the last report round),
+     * then the recent-behaviour cache, keeping the server list order inside each group.
+     * Configs the last report round measured as -1 leave the circuit — unless that would
+     * leave nothing at all, in which case the unfiltered list wins over "no server".
      */
     static List<Profile> prepare(List<Profile> profiles) {
         Map<String, Profile> unique = new LinkedHashMap<>();
@@ -178,11 +180,19 @@ public final class ServerSelector {
             }
         }
         List<Profile> list = new ArrayList<>(unique.values());
+        List<Profile> reachable = new ArrayList<>(list.size());
+        for (Profile p : list) {
+            if (!ReportSync.isDead(p)) reachable.add(p);
+        }
+        if (!reachable.isEmpty()) list = reachable;
         Collections.sort(list, new Comparator<Profile>() {
             @Override public int compare(Profile a, Profile b) {
-                int ra = ServerCache.rank(a);
-                int rb = ServerCache.rank(b);
+                int ra = ReportSync.rankPos(a);
+                int rb = ReportSync.rankPos(b);
                 if (ra != rb) return ra < rb ? -1 : 1;
+                int ca = ServerCache.rank(a);
+                int cb = ServerCache.rank(b);
+                if (ca != cb) return ca < cb ? -1 : 1;
                 return 0;                       // stable: keep the server list order
             }
         });
@@ -259,11 +269,16 @@ public final class ServerSelector {
 
     /**
      * Known-good servers first (a reconnect then costs a single probe), then the rest by
-     * handshake time, then the ones that just failed.
+     * handshake time, then the ones that just failed. The shared server rank from the
+     * report sits in front of all of it: rank decides, the user's own measurements only
+     * break ties (and order the unranked).
      */
     static void sortForTrying(List<Hit> alive) {
         Collections.sort(alive, new Comparator<Hit>() {
             @Override public int compare(Hit a, Hit b) {
+                int ra = ReportSync.rankPos(a.profile);
+                int rb = ReportSync.rankPos(b.profile);
+                if (ra != rb) return ra < rb ? -1 : 1;
                 int ga = group(ServerCache.rank(a.profile));
                 int gb = group(ServerCache.rank(b.profile));
                 if (ga != gb) return ga < gb ? -1 : 1;
@@ -480,6 +495,7 @@ public final class ServerSelector {
         Socket socket = new Socket();
         long start = System.nanoTime();
         try {
+            VpnTunnelService.protectSocket(socket);   // measure the real path, not our tunnel
             socket.connect(new InetSocketAddress(h, port), timeoutMs);
             long ms = (System.nanoTime() - start) / 1000000L;
             return ms < 1 ? 1 : ms;

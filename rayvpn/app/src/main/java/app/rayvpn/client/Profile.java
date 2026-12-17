@@ -85,6 +85,28 @@ public class Profile {
         return value == null ? "" : value.trim();
     }
 
+    /**
+     * The hash the ranking service knows this config by (report API): SHA-256 of the
+     * credential — uuid for vless/vmess, password for the rest — trimmed and lowercased,
+     * except trojan, whose password is hashed as-is. Empty when there is no credential.
+     */
+    public String reportHash() {
+        String cred = user == null ? "" : user.trim();
+        if (cred.isEmpty()) return "";
+        if (!"trojan".equalsIgnoreCase(protocol)) cred = cred.toLowerCase(Locale.US);
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] d = md.digest(cred.getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder(d.length * 2);
+            for (byte b : d) {
+                sb.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     /** Stable fingerprint of a raw JSON config: whitespace and key order do not matter to Xray. */
     private static String digest(String raw) {
         String compact = raw.replaceAll("\\s+", "");
