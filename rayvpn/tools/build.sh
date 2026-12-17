@@ -32,8 +32,8 @@ KEYSTORE="${KEYSTORE:-$ROOT/app/rayvpn-release.jks}"
 STORE_PASS="${STORE_PASS:-rayvpn-local}"
 KEY_ALIAS="${KEY_ALIAS:-rayvpn}"
 KEY_PASS="${KEY_PASS:-rayvpn-local}"
-VERSION_CODE="${VERSION_CODE:-10}"
-VERSION_NAME="${VERSION_NAME:-1.8.0}"
+VERSION_CODE="${VERSION_CODE:-11}"
+VERSION_NAME="${VERSION_NAME:-1.8.1}"
 APK_OUT="${APK_OUT:-$ROOT/../RayVPN.apk}"
 
 say() { printf '\n\033[1;36m▸ %s\033[0m\n' "$1"; }

@@ -6,4 +6,5 @@ local.properties
 **/local.properties
 *.jks
 *.keystore
-*.lock__pycache__/
+*.lock
+__pycache__/
