@@ -415,13 +415,27 @@
                         android:layout_height="1dp"
                         android:layout_weight="1" />
 
+                    <app.rayvpn.client.RayText
+                        android:id="@+id/serversPingPill"
+                        style="@style/Text.Pill"
+                        android:layout_width="wrap_content"
+                        android:layout_height="24dp"
+                        android:background="@drawable/bg_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
+                        android:text="@string/ping_action" />
+
                     <ImageView
-                        android:id="@+id/serversPingBtn"
-                        android:layout_width="34dp"
-                        android:layout_height="34dp"
+                        android:id="@+id/serversUpdateBtn"
+                        android:layout_width="30dp"
+                        android:layout_height="30dp"
+                        android:layout_marginStart="8dp"
                         android:background="@drawable/bg_icon_chip"
-                        android:contentDescription="@string/servers_ping_desc"
-                        android:padding="8dp"
+                        android:contentDescription="@string/servers_update_desc"
+                        android:padding="7dp"
                         android:src="@drawable/ic_refresh"
                         android:tint="?attr/rayTextDim" />
                 </LinearLayout>

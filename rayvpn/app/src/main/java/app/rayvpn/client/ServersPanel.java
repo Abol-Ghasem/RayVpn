@@ -1,6 +1,5 @@
 package app.rayvpn.client;
 
-import android.animation.ObjectAnimator;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.os.Handler;
@@ -21,13 +20,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * بخش «سرورها»: لیست کانفیگ‌های سالم (TCP پینگِ ثبت‌شده ≠ -1) با پرچم و نام
- * کشور، پینگ واقعی تونل ({@link ServerSelector#delayOnce} روی thread پس‌زمینه،
- * سریال و زیر همان قفل هسته) و اتصال فوری با لمس ردیف.
- *
- * <p>ترتیب‌بندی: اندازه‌گیری‌شده‌ها صعودی، اندازه‌نشده‌ها وسط، ناموفق‌ها ته لیست؛
- * جابه‌جایی با انیمیشن نرم. پینگ خودکار هنگام ورود و ورود به این بخش (اگر از
- * ۶۰ ثانیه گذشته باشد)؛ دکمهٔ پینگ همیشه دستی را اجرا می‌کند.
+ * بخش «سرورها»: ردیف فقط آیکون کشور + نام کشور (بولد) + پینگ؛ بدون هیچ اسم
+ * کانفیگ. پینگ با دکمهٔ دستی و با پینگ واقعی تونل ({@link ServerSelector#delayOnce}
+ * روی thread پس‌زمینه، سریال و زیر قفل هسته) گرفته می‌شود — هیچ پینگ خودکاری نیست،
+ * به‌خصوص هنگام اتصال. رنگ پینگ: سبز ≤۱۵۰، زرد ≤۳۰۰، قرمز بیشتر یا ناموفق.
  */
 final class ServersPanel {
 
@@ -36,14 +32,14 @@ final class ServersPanel {
     }
 
     private static final long UNMEASURED = -2L;
-    private static final long STALE_MS = 60_000L;
     private static final long KEY_UNMEASURED = 1_000_000L;
     private static final long KEY_FAILED = 1_000_001L;
+    private static final long GREEN_MS = 150;
+    private static final long YELLOW_MS = 300;
 
     private static final class Row {
         Profile profile;
         View view;
-        TextView name;
         TextView country;
         TextView ping;
         ImageView flag;
@@ -53,7 +49,7 @@ final class ServersPanel {
     private final Context context;
     private final Listener listener;
     private final LinearLayout list;
-    private final View pingBtn;
+    private final TextView pingPill;
     private final TextView empty;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Row> rows = new ArrayList<>();
@@ -62,29 +58,21 @@ final class ServersPanel {
     private boolean persian;
     private int pass;
     private boolean pinging;
-    private long lastPassAt;
     private boolean destroyed;
-    private ObjectAnimator spin;
     private ViewTreeObserver.OnPreDrawListener reorderListener;
 
-    ServersPanel(Context context, LinearLayout list, View pingBtn, TextView empty,
+    ServersPanel(Context context, LinearLayout list, TextView pingPill, TextView empty,
                  Listener listener) {
         this.context = context;
         this.list = list;
-        this.pingBtn = pingBtn;
+        this.pingPill = pingPill;
         this.empty = empty;
         this.listener = listener;
-        pingBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                Ui.bounce(v);
-                startPing();
-            }
-        });
     }
 
     // ── data ────────────────────────────────────────────────────────────────
 
-    /** اگر فهرست سرورهای سالم عوض شد ردیف‌ها را از نو می‌سازد؛ وگرنه فقط وضعیت را نگه می‌دارد. */
+    /** اگر فهرست سرورهای سالم عوض شد ردیف‌ها را از نو می‌سازد. */
     void refresh(List<Profile> alive, boolean persian) {
         if (destroyed) return;
         this.persian = persian;
@@ -99,10 +87,14 @@ final class ServersPanel {
         }
     }
 
+    boolean hasRows() {
+        return !rows.isEmpty();
+    }
+
     private void rebuild(List<Profile> alive) {
-        pass++; // پینگ در حال اجرا روی ردیف‌های قدیمی را باطل می‌کند
+        pass++;          // پینگ در حال اجرا روی ردیف‌های قدیمی را باطل می‌کند
         pinging = false;
-        setSpinning(false);
+        setPingingUi(false);
         rows.clear();
         list.removeAllViews();
         List<String> hosts = new ArrayList<>();
@@ -128,7 +120,7 @@ final class ServersPanel {
         view.setGravity(Gravity.CENTER_VERTICAL);
         view.setBackgroundResource(R.drawable.bg_card);
         int pad = Ui.dpi(context, 13);
-        view.setPadding(pad, Ui.dpi(context, 10), pad, Ui.dpi(context, 10));
+        view.setPadding(pad, Ui.dpi(context, 11), pad, Ui.dpi(context, 11));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = Ui.dpi(context, 6);
@@ -143,41 +135,24 @@ final class ServersPanel {
         view.addView(flag, flagLp);
         row.flag = flag;
 
-        LinearLayout column = new LinearLayout(context);
-        column.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        column.setLayoutParams(colLp);
-
-        TextView name = new TextView(context);
-        name.setTextSize(14.5f);
-        name.setTypeface(Ui.weight(context, Ui.W_SEMIBOLD), Typeface.NORMAL);
-        name.setTextColor(Ui.color(context, R.attr.rayText));
-        name.setSingleLine(true);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        column.addView(name);
-        row.name = name;
-
         TextView country = new TextView(context);
-        country.setTextSize(11.5f);
-        country.setTypeface(Ui.weight(context, Ui.W_REGULAR), Typeface.NORMAL);
-        country.setTextColor(Ui.color(context, R.attr.rayMuted));
+        country.setTextSize(14.5f);
+        country.setTypeface(Ui.weight(context, Ui.W_SEMIBOLD), Typeface.NORMAL);
+        country.setTextColor(Ui.color(context, R.attr.rayText));
         country.setSingleLine(true);
         country.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        country.setText(R.string.country_unknown);
         LinearLayout.LayoutParams countryLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        countryLp.topMargin = Ui.dpi(context, 1);
-        column.addView(country, countryLp);
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        view.addView(country, countryLp);
         row.country = country;
-
-        view.addView(column);
 
         TextView ping = new TextView(context);
         ping.setTextSize(12.5f);
         ping.setTypeface(Ui.weight(context, Ui.W_MEDIUM), Typeface.NORMAL);
-        ping.setGravity(Gravity.CENTER_VERTICAL);
+        ping.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams pingLp = new LinearLayout.LayoutParams(
-                Ui.dpi(context, 64), ViewGroup.LayoutParams.WRAP_CONTENT);
+                Ui.dpi(context, 66), ViewGroup.LayoutParams.WRAP_CONTENT);
         pingLp.setMarginStart(Ui.dpi(context, 8));
         view.addView(ping, pingLp);
         row.ping = ping;
@@ -190,14 +165,7 @@ final class ServersPanel {
                 listener.onServerTap(row.profile);
             }
         });
-        applyName(row);
         return view;
-    }
-
-    private void applyName(Row row) {
-        String label = row.profile.name;
-        if (label == null || label.isEmpty()) label = row.profile.id;
-        row.name.setText(label);
     }
 
     private void applyCountries() {
@@ -215,35 +183,24 @@ final class ServersPanel {
             row.flag.setImageResource(res != 0 ? res : R.drawable.ic_globe);
             String text = GeoStore.country(context, host, fa);
             if (text == null || text.isEmpty()) {
-                row.country.setText(cc.isEmpty() ? "" : cc);
-            } else {
-                row.country.setText(text);
+                text = cc.isEmpty() ? context.getString(R.string.country_unknown) : cc;
             }
+            row.country.setText(text);
         }
     }
 
     private void updateEmpty() {
-        boolean none = rows.isEmpty();
-        empty.setVisibility(none ? View.VISIBLE : View.GONE);
-        pingBtn.setEnabled(!none);
-        pingBtn.setAlpha(none ? 0.4f : 1f);
+        empty.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
-    // ── ping pass ───────────────────────────────────────────────────────────
-
-    /** پینگ خودکار اگر آخرین بار بیش از ۶۰ ثانیه پیش بوده (یا هرگز نبوده). */
-    void autoPingIfStale() {
-        if (destroyed || pinging || rows.isEmpty()) return;
-        long now = System.currentTimeMillis();
-        if (lastPassAt == 0 || now - lastPassAt > STALE_MS) startPing();
-    }
+    // ── ping pass (only manual) ─────────────────────────────────────────────
 
     /** یک نوبت پینگ سریال روی همهٔ ردیف‌ها؛ هر نتیجه به‌محض رسیدن اعمال می‌شود. */
     void startPing() {
         if (destroyed || pinging || rows.isEmpty()) return;
         pinging = true;
         final int token = ++pass;
-        setSpinning(true);
+        setPingingUi(true);
         final List<Row> snapshot = new ArrayList<>(rows);
         new Thread(new Runnable() {
             @Override public void run() {
@@ -266,12 +223,17 @@ final class ServersPanel {
                     @Override public void run() {
                         if (token != pass || destroyed) return;
                         pinging = false;
-                        lastPassAt = System.currentTimeMillis();
-                        setSpinning(false);
+                        setPingingUi(false);
                     }
                 });
             }
         }, "rayvpn-listping").start();
+    }
+
+    private void setPingingUi(boolean on) {
+        if (pingPill == null) return;
+        pingPill.setText(on ? R.string.ping_running : R.string.ping_action);
+        pingPill.setAlpha(on ? 0.6f : 1f);
     }
 
     private void setPingText(Row row) {
@@ -280,7 +242,8 @@ final class ServersPanel {
         int color;
         if (ms >= 0) {
             text = Ui.num(ms, persian) + " " + context.getString(R.string.unit_ms);
-            color = Ui.color(context, R.attr.rayText);
+            color = Ui.color(context, ms <= GREEN_MS ? R.attr.rayAccent
+                    : ms <= YELLOW_MS ? R.attr.rayWarn : R.attr.rayDanger);
         } else if (ms == -1) {
             text = context.getString(R.string.ping_no_answer);
             color = Ui.color(context, R.attr.rayDanger);
@@ -290,21 +253,6 @@ final class ServersPanel {
         }
         if (!text.contentEquals(row.ping.getText())) row.ping.setText(text);
         if (row.ping.getCurrentTextColor() != color) row.ping.setTextColor(color);
-    }
-
-    private void setSpinning(boolean on) {
-        if (on) {
-            if (spin != null) return;
-            spin = ObjectAnimator.ofFloat(pingBtn, "rotation", 0f, 360f);
-            spin.setDuration(900);
-            spin.setRepeatCount(ObjectAnimator.INFINITE);
-            spin.setRepeatMode(ObjectAnimator.RESTART);
-            spin.start();
-        } else if (spin != null) {
-            spin.cancel();
-            spin = null;
-            pingBtn.setRotation(0f);
-        }
     }
 
     // ── ordering ────────────────────────────────────────────────────────────
@@ -334,7 +282,6 @@ final class ServersPanel {
         }
         if (same) return;
 
-        // مکان بصری فعلی (بالا + جابه‌جایی انیمیشن در حال اجرا) را نگه می‌داریم
         final Map<Row, Integer> oldTops = new HashMap<>();
         for (Row row : rows) {
             oldTops.put(row, row.view.getTop() + (int) row.view.getTranslationY());
@@ -375,7 +322,6 @@ final class ServersPanel {
     void destroy() {
         destroyed = true;
         pass++;
-        setSpinning(false);
         if (reorderListener != null) {
             list.getViewTreeObserver().removeOnPreDrawListener(reorderListener);
             reorderListener = null;

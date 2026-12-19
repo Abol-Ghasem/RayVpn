@@ -30,10 +30,14 @@ final class GeoStore {
             "http://ip-api.com/batch?fields=status,country,countryCode,query";
     private static final int CHUNK = 100;
     private static final int TIMEOUT_MS = 8000;
+    /** حد فاصل دو تلاش برای یک نشانی ناشناخته. */
+    private static final long RETRY_MS = 5L * 60 * 1000;
 
     private static final Object LOCK = new Object();
-    /** نشانی -> [cc, نام انگلیسی]؛ مقدار خالی یعنی «پرسیده شد و جوابی نداشت». */
+    /** نشانی -> [cc, نام انگلیسی]. */
     private static final Map<String, String[]> CACHE = new HashMap<>();
+    /** آخرین تلاش برای هر نشانی (فقط در حافظهٔ اجرا). */
+    private static final Map<String, Long> attempted = new HashMap<>();
     private static boolean loaded;
 
     private GeoStore() {}
@@ -87,16 +91,21 @@ final class GeoStore {
     }
 
     /**
-     * نشانی‌هایی را که هنوز نام کشورشان را نداریم می‌پرسد (یک thread در پس‌زمینه،
-     * حداکثر ۱۰۰ تا در هر درخواست) و بعد {@code onReady} را روی thread اصلی اجرا می‌کند.
+     * نشانی‌هایی را که هنوز نام کشورشان را نداریم می‌پرسد و بعد {@code onReady} را
+     * روی thread اصلی اجرا می‌کند. تلاش برای هر نشانی حداکثر هر ۵ دقیقه یک بار تکرار
+     * می‌شود تا هر بار رندر درخواست جدید نسازد.
      */
     static void ensure(final Context context, final List<String> hosts, final Runnable onReady) {
         ensureLoaded(context);
         final List<String> missing = new ArrayList<>();
+        long now = System.currentTimeMillis();
         synchronized (LOCK) {
             for (String host : hosts) {
                 if (host == null || host.isEmpty()) continue;
                 if (CACHE.containsKey(host)) continue;
+                Long last = attempted.get(host);
+                if (last != null && now - last < RETRY_MS) continue;
+                attempted.put(host, now);
                 if (!missing.contains(host)) missing.add(host);
             }
             if (missing.isEmpty()) {
@@ -108,9 +117,7 @@ final class GeoStore {
         new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    for (int i = 0; i < missing.size(); i += CHUNK) {
-                        fetchChunk(app, missing.subList(i, Math.min(i + CHUNK, missing.size())));
-                    }
+                    lookup(app, missing);
                 } finally {
                     if (onReady != null) {
                         new Handler(Looper.getMainLooper()).post(onReady);
@@ -120,13 +127,59 @@ final class GeoStore {
         }, "rayvpn-geo").start();
     }
 
-    private static void fetchChunk(Context context, List<String> hosts) {
+    /** ابتدا ip-api (دسته‌ای) و بعد منابع HTTPS برای جاهای خالی؛ همه با IP حل‌شده. */
+    private static void lookup(Context context, List<String> hosts) {
+        // نشانی‌ها را محلی به IP تبدیل می‌کنیم تا همهٔ منابع یک کلید ببینند
+        final Map<String, List<String>> ipHosts = new java.util.LinkedHashMap<>();
+        List<String> ips = new ArrayList<>();
+        for (String host : hosts) {
+            String ip = resolve(host);
+            if (ip == null || ip.isEmpty()) continue;
+            List<String> list = ipHosts.get(ip);
+            if (list == null) {
+                list = new ArrayList<>();
+                ipHosts.put(ip, list);
+                ips.add(ip);
+            }
+            if (!list.contains(host)) list.add(host);
+        }
+        if (ips.isEmpty()) return;
+
+        for (int i = 0; i < ips.size(); i += CHUNK) {
+            batchIpApi(context, ips.subList(i, Math.min(i + CHUNK, ips.size())), ipHosts);
+        }
+
+        final List<String> left = new ArrayList<>();
+        synchronized (LOCK) {
+            for (String ip : ips) {
+                for (String h : ipHosts.get(ip)) {
+                    if (!CACHE.containsKey(h)) {
+                        left.add(ip);
+                        break;
+                    }
+                }
+            }
+        }
+        if (!left.isEmpty()) httpsFallback(context, left, ipHosts);
+    }
+
+    private static String resolve(String host) {
+        if (host == null || host.isEmpty()) return null;
+        try {
+            return java.net.InetAddress.getByName(host).getHostAddress();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void batchIpApi(Context context, List<String> ips,
+                                   Map<String, List<String>> ipHosts) {
         HttpURLConnection conn = null;
         try {
             JSONArray body = new JSONArray();
-            for (String host : hosts) {
+            for (String ip : ips) {
                 JSONObject item = new JSONObject();
-                item.put("ip", host);
+                item.put("ip", ip);
                 body.put(item);
             }
             conn = (HttpURLConnection) new URL(BATCH_URL).openConnection();
@@ -139,22 +192,106 @@ final class GeoStore {
             out.write(body.toString().getBytes(StandardCharsets.UTF_8));
             out.close();
             if (conn.getResponseCode() != 200) return;
-            String text = readAll(conn);
-            JSONArray results = new JSONArray(text);
+            JSONArray results = new JSONArray(readAll(conn));
             synchronized (LOCK) {
+                boolean any = false;
                 for (int i = 0; i < results.length(); i++) {
                     JSONObject r = results.optJSONObject(i);
                     if (r == null) continue;
-                    String query = r.optString("query", "");
-                    if (query.isEmpty()) continue;
-                    String ok = r.optString("status", "");
-                    String cc = "success".equals(ok) ? r.optString("countryCode", "") : "";
-                    String name = "success".equals(ok) ? r.optString("country", "") : "";
-                    CACHE.put(query, new String[]{cc == null ? "" : cc, name == null ? "" : name});
+                    String ip = r.optString("query", "");
+                    if (ip.isEmpty() || !"success".equals(r.optString("status", ""))) continue;
+                    List<String> hs = ipHosts.get(ip);
+                    if (hs == null) continue;
+                    String cc = r.optString("countryCode", "");
+                    String name = r.optString("country", "");
+                    for (String h : hs) {
+                        CACHE.put(h, new String[]{cc == null ? "" : cc, name == null ? "" : name});
+                    }
+                    any = true;
                 }
-                persist(context);
+                if (any) persist(context);
             }
         } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    /** جاهای خالی را با ipwho.is و بعد ipapi.co (هر دو HTTPS) با ۶ نخ پر می‌کنیم. */
+    private static void httpsFallback(Context context, final List<String> ips,
+                                      final Map<String, List<String>> ipHosts) {
+        final java.util.concurrent.ConcurrentLinkedQueue<String> queue =
+                new java.util.concurrent.ConcurrentLinkedQueue<>(ips);
+        Thread[] workers = new Thread[6];
+        for (int i = 0; i < workers.length; i++) {
+            workers[i] = new Thread(new Runnable() {
+                @Override public void run() {
+                    String ip;
+                    while ((ip = queue.poll()) != null) {
+                        String[] found = ipwho(ip);
+                        if (found == null) found = ipapi(ip);
+                        if (found == null) continue;
+                        List<String> hs = ipHosts.get(ip);
+                        if (hs == null) continue;
+                        synchronized (LOCK) {
+                            for (String h : hs) {
+                                CACHE.put(h, new String[]{found[0], found[1]});
+                            }
+                            persist(context);
+                        }
+                    }
+                }
+            }, "rayvpn-geo-https");
+            workers[i].start();
+        }
+        for (Thread t : workers) {
+            try {
+                t.join();
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private static String[] ipwho(String ip) {
+        String text = httpGet("https://ipwho.is/" + ip);
+        if (text == null) return null;
+        try {
+            JSONObject o = new JSONObject(text);
+            if (!o.optBoolean("success", false)) return null;
+            String cc = o.optString("country_code", "");
+            String name = o.optString("country", "");
+            return cc.isEmpty() ? null : new String[]{cc, name};
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String[] ipapi(String ip) {
+        String text = httpGet("https://ipapi.co/" + ip + "/json/");
+        if (text == null) return null;
+        try {
+            JSONObject o = new JSONObject(text);
+            if (o.optBoolean("error", false)) return null;
+            String cc = o.optString("country_code", "");
+            String name = o.optString("country", "");
+            return cc.isEmpty() ? null : new String[]{cc, name};
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String httpGet(String url) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(6000);
+            conn.setRequestProperty("User-Agent", "RayVPN");
+            if (conn.getResponseCode() != 200) return null;
+            return readAll(conn);
+        } catch (Throwable t) {
+            return null;
         } finally {
             if (conn != null) conn.disconnect();
         }

@@ -107,6 +107,7 @@
     <string name="mode_servers_title">Manual server</string>
     <string name="mode_servers_hint">Tap a server to connect instantly</string>
     <string name="servers_ping_desc">Ping all servers</string>
+    <string name="servers_update_desc">Update configs from source</string>
     <string name="servers_empty_list">No healthy servers to show</string>
     <string name="msg_pick_server">Tap a server to connect</string>
     <string name="msg_server_missing">Selected server not found</string>
