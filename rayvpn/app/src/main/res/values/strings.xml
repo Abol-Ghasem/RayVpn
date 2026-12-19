@@ -110,4 +110,13 @@
     <!-- units -->
     <string name="unit_ms">ms</string>
     <string name="dash">—</string>
+
+    <!-- ۱.۸.۲ — بخش سرورها -->
+    <string name="mode_servers">سرورها</string>
+    <string name="mode_servers_title">سرور دستی</string>
+    <string name="mode_servers_hint">لمس یک سرور یعنی اتصال فوری</string>
+    <string name="servers_ping_desc">پینگ همه سرورها</string>
+    <string name="servers_empty_list">سرور سالمی برای نمایش نیست</string>
+    <string name="msg_pick_server">برای اتصال، یک سرور را لمس کن</string>
+    <string name="msg_server_missing">سرور انتخاب‌شده پیدا نشد</string>
 </resources>

@@ -362,12 +362,12 @@
                         android:padding="4dp">
 
                         <app.rayvpn.client.RayText
-                            android:id="@+id/modeFast"
+                            android:id="@+id/modeServers"
                             style="@style/Segment"
                             android:layout_width="0dp"
                             android:layout_weight="1"
                             android:background="@drawable/bg_segment"
-                            android:text="@string/mode_fast" />
+                            android:text="@string/mode_servers" />
 
                         <app.rayvpn.client.RayText
                             android:id="@+id/modeBalance"
@@ -387,10 +387,65 @@
                             android:layout_weight="1"
                             android:background="@drawable/bg_segment"
                             android:text="@string/mode_best" />
-                    </LinearLayout>
+            </LinearLayout>
+
+            <!-- بخش سرورها (فقط در حالت «سرورها») -->
+            <LinearLayout
+                android:id="@+id/serversSection"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
                     <app.rayvpn.client.RayText
-                        android:id="@+id/footerHint"
+                        style="@style/Text.Section"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/settings_servers" />
+
+                    <Space
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1" />
+
+                    <ImageView
+                        android:id="@+id/serversPingBtn"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:background="@drawable/bg_icon_chip"
+                        android:contentDescription="@string/servers_ping_desc"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_refresh"
+                        android:tint="?attr/rayTextDim" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/serversList"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical" />
+
+                <app.rayvpn.client.RayText
+                    android:id="@+id/serversEmpty"
+                    style="@style/Text.RowSub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:gravity="center"
+                    android:text="@string/servers_empty_list"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <app.rayvpn.client.RayText
+                android:id="@+id/footerHint"
                         style="@style/Text.Tag"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"

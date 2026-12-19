@@ -294,6 +294,12 @@ public final class ConfigStore {
         save();
     }
 
+    /** آیا انتخاب صریح (لمس ردیف در بخش «سرورها») وجود دارد و هنوز از لیست حذف نشده؟ */
+    public synchronized boolean hasExplicitSelection() {
+        if (selectedId == null || selectedId.isEmpty()) return false;
+        return byId(selectedId) != null;
+    }
+
     private static byte[] readAll(File f) throws Exception {
         FileInputStream in = new FileInputStream(f);
         byte[] buf = new byte[(int) f.length()];

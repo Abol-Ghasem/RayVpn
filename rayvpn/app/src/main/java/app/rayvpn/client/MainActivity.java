@@ -20,7 +20,10 @@ import android.os.Looper;
 import android.view.View;
 import android.view.animation.LinearInterpolator;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import java.util.ArrayList;
 
 /**
  * The dashboard: three quiet pages (connect / stats / settings) over the same
@@ -81,10 +84,16 @@ public class MainActivity extends Activity {
     private RayText valUp;
     private RayText valTime;
     private RayText pingBtn;
-    private RayText modeFast;
+    private RayText modeServers;
     private RayText modeBalance;
     private RayText modeBest;
     private RayText footerHint;
+
+    private LinearLayout serversSection;
+    private LinearLayout serversList;
+    private ImageView serversPingBtn;
+    private RayText serversEmpty;
+    private ServersPanel serversPanel;
 
     private View tabConnect;
     private View tabStats;
@@ -182,6 +191,11 @@ public class MainActivity extends Activity {
         persian = LocaleHelper.isPersian(this);
         store = new ConfigStore(this);
         mode = Prefs.mode(this);
+        if (mode == ServerSelector.Mode.FAST) {
+            // «سرورها» جای FAST را گرفته؛ حالت ذخیره‌شدهٔ قدیمی به متعادل می‌نشیند.
+            mode = ServerSelector.Mode.BALANCE;
+            Prefs.mode(this, mode);
+        }
 
         root = findViewById(R.id.root);
         header = findViewById(R.id.header);
@@ -204,10 +218,21 @@ public class MainActivity extends Activity {
         valUp = findViewById(R.id.valUp);
         valTime = findViewById(R.id.valTime);
         pingBtn = findViewById(R.id.pingBtn);
-        modeFast = findViewById(R.id.modeFast);
+        modeServers = findViewById(R.id.modeServers);
         modeBalance = findViewById(R.id.modeBalance);
         modeBest = findViewById(R.id.modeBest);
         footerHint = findViewById(R.id.footerHint);
+
+        serversSection = findViewById(R.id.serversSection);
+        serversList = findViewById(R.id.serversList);
+        serversPingBtn = findViewById(R.id.serversPingBtn);
+        serversEmpty = findViewById(R.id.serversEmpty);
+        serversPanel = new ServersPanel(this, serversList, serversPingBtn, serversEmpty,
+                new ServersPanel.Listener() {
+                    @Override public void onServerTap(Profile profile) {
+                        tapServer(profile);
+                    }
+                });
 
         tabConnect = findViewById(R.id.tabConnect);
         tabStats = findViewById(R.id.tabStats);
@@ -268,7 +293,7 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { applyUpdate(); }
         });
 
-        modeFast.setOnClickListener(modeClick(ServerSelector.Mode.FAST));
+        modeServers.setOnClickListener(modeClick(ServerSelector.Mode.SERVERS));
         modeBalance.setOnClickListener(modeClick(ServerSelector.Mode.BALANCE));
         modeBest.setOnClickListener(modeClick(ServerSelector.Mode.BEST));
 
@@ -342,6 +367,7 @@ public class MainActivity extends Activity {
                 if (which == tab) return;
                 tab = which;
                 renderTabs(true);
+                render();
             }
         };
     }
@@ -401,6 +427,10 @@ public class MainActivity extends Activity {
             toast(getString(R.string.msg_no_servers));
             return;
         }
+        if (mode == ServerSelector.Mode.SERVERS && !store.hasExplicitSelection()) {
+            toast(getString(R.string.msg_pick_server));
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
@@ -410,9 +440,23 @@ public class MainActivity extends Activity {
         else startTunnel();
     }
 
+    /** لمس ردیف در بخش «سرورها»: انتخاب + اتصال فوری همان سرور. */
+    private void tapServer(Profile profile) {
+        if (busy(VpnTunnelService.state)) {
+            toast(getString(R.string.msg_stop_first));
+            return;
+        }
+        store.select(profile.id);
+        onConnectClicked();
+    }
+
     private void startTunnel() {
         Intent intent = new Intent(this, VpnTunnelService.class);
         intent.putExtra(VpnTunnelService.EXTRA_MODE, mode.key);
+        if (mode == ServerSelector.Mode.SERVERS && store.hasExplicitSelection()) {
+            // اتصال مستقیم به سرور لمس‌شده؛ بدون مرحلهٔ انتخاب خودکار.
+            intent.putExtra(VpnTunnelService.EXTRA_PROFILE_ID, store.selected().id);
+        }
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent);
         else startService(intent);
         VpnTunnelService.state = VpnTunnelService.STATE_CONNECTING;
@@ -427,6 +471,12 @@ public class MainActivity extends Activity {
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             ConfigSync.remind();
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (serversPanel != null) serversPanel.destroy();
+        super.onDestroy();
     }
 
     @Override
@@ -516,6 +566,7 @@ public class MainActivity extends Activity {
         renderCore(state);
         renderHero(state);
         renderModes(state);
+        renderServersSection();
         renderPingChip(state);
         renderServers();
         renderUpdate();
@@ -633,25 +684,42 @@ public class MainActivity extends Activity {
 
     private String modeTitle(ServerSelector.Mode m) {
         switch (m) {
-            case FAST: return getString(R.string.mode_fast_title);
+            case SERVERS: return getString(R.string.mode_servers_title);
             case BEST: return getString(R.string.mode_best_title);
+            case FAST: return getString(R.string.mode_fast_title);
             default: return getString(R.string.mode_balance_title);
         }
     }
 
     private String modeHint(ServerSelector.Mode m) {
         switch (m) {
-            case FAST: return getString(R.string.mode_fast_hint);
+            case SERVERS: return getString(R.string.mode_servers_hint);
             case BEST: return getString(R.string.mode_best_hint);
+            case FAST: return getString(R.string.mode_fast_hint);
             default: return getString(R.string.mode_balance_hint);
         }
     }
 
     private void renderModes(String state) {
         boolean locked = busy(state);
-        style(modeFast, mode == ServerSelector.Mode.FAST, locked);
+        style(modeServers, mode == ServerSelector.Mode.SERVERS, locked);
         style(modeBalance, mode == ServerSelector.Mode.BALANCE, locked);
         style(modeBest, mode == ServerSelector.Mode.BEST, locked);
+    }
+
+    /** نمایش بخش «سرورها» فقط در حالت دستی + به‌روزرسانی لیست و پینگ خودکار. */
+    private void renderServersSection() {
+        boolean show = mode == ServerSelector.Mode.SERVERS;
+        serversSection.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (!show || serversPanel == null) return;
+        ArrayList<Profile> alive = new ArrayList<>();
+        for (Profile p : store.profiles) {
+            if (ReportSync.isDead(p)) continue;
+            if (p.address == null || p.address.isEmpty()) continue;
+            alive.add(p);
+        }
+        serversPanel.refresh(alive, persian);
+        serversPanel.autoPingIfStale();
     }
 
     private void style(RayText view, boolean selected, boolean locked) {
@@ -993,7 +1061,8 @@ public class MainActivity extends Activity {
         connectWrap.animate().alpha(1f).scaleX(1f).scaleY(1f)
                 .setStartDelay(90).setDuration(560).setInterpolator(Ui.EASE).start();
 
-        View[] rest = {heroTitle, heroSub, findViewById(R.id.liveRow), findViewById(R.id.modeBar), footerHint};
+        View[] rest = {heroTitle, heroSub, findViewById(R.id.liveRow), findViewById(R.id.modeBar),
+                serversSection, footerHint};
         for (int i = 0; i < rest.length; i++) {
             Ui.fadeInUp(rest[i], 190 + i * 55L);
         }

@@ -25,10 +25,10 @@ import java.util.regex.Pattern;
 
 public final class ConfigSync {
     public static final String ACTION_UPDATED = "app.rayvpn.client.CONFIGS_UPDATED";
-    public static final String CONFIG_URL = "https://raw.githubusercontent.com/mr-uclml/RayVpn/refs/heads/main/configs.txt";
-    private static final String FILE_COMMIT_URL = "https://github.com/mr-uclml/RayVpn/latest-commit/main/configs.txt";
-    private static final String REFS_URL = "https://github.com/mr-uclml/RayVpn.git/info/refs?service=git-upload-pack";
-    private static final String RAW_BY_COMMIT = "https://raw.githubusercontent.com/mr-uclml/RayVpn/";
+    public static final String CONFIG_URL = "https://raw.githubusercontent.com/Abol-Ghasem/RayVpn/refs/heads/main/configs.txt";
+    private static final String FILE_COMMIT_URL = "https://github.com/Abol-Ghasem/RayVpn/latest-commit/main/configs.txt";
+    private static final String REFS_URL = "https://github.com/Abol-Ghasem/RayVpn.git/info/refs?service=git-upload-pack";
+    private static final String RAW_BY_COMMIT = "https://raw.githubusercontent.com/Abol-Ghasem/RayVpn/";
     private static final long INTERVAL_MS = 15000L;
     private static final String CHANNEL = "rayvpn_updates";
     private static final int NOTICE = 8;

@@ -62,7 +62,9 @@ import java.util.concurrent.TimeUnit;
 public final class ServerSelector {
 
     public enum Mode {
-        FAST("fast"), BALANCE("balance"), BEST("best");
+        FAST("fast"), BALANCE("balance"), BEST("best"),
+        /** حالت دستی: انتخاب با لمس در لیست «سرورها» انجام می‌شود. */
+        SERVERS("servers");
 
         public final String key;
 
@@ -73,6 +75,7 @@ public final class ServerSelector {
         public static Mode fromKey(String key) {
             if ("fast".equals(key)) return FAST;
             if ("best".equals(key)) return BEST;
+            if ("servers".equals(key)) return SERVERS;
             return BALANCE;
         }
     }
@@ -136,6 +139,10 @@ public final class ServerSelector {
      * @throws IllegalStateException with a user-facing message when no server answered
      */
     public static Profile select(Mode mode, List<Profile> profiles, Progress progress, Cancel cancel) {
+        if (mode == Mode.SERVERS) {
+            // حالت سرورها هرگز از این مسیر انتخاب نمی‌گیرد؛ اتصال با profileId می‌آید.
+            throw new IllegalStateException("در حالت سرورها انتخاب خودکار نداریم");
+        }
         List<Profile> candidates = prepare(profiles);
         if (candidates.isEmpty()) {
             throw new IllegalStateException("فهرست سرورها هنوز آماده نیست");

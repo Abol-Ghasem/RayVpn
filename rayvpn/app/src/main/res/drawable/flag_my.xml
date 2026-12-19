@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="18dp"
+    android:viewportWidth="640" android:viewportHeight="480">
+    <path android:fillColor="#CC0000" android:pathData="M0 0L640 0L640 480L0 480Z"/>
+    <path android:fillColor="#CC0000" android:pathData="M0 0L640 0L640 34.3L0 34.3Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M0 34.3L640 34.3L640 68.6L0 68.6Z"/>
+    <path android:fillColor="#CC0000" android:pathData="M0 68.6L640 68.6L640 102.9L0 102.9Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M0 102.9L640 102.9L640 137L0 137Z"/>
+    <path android:fillColor="#CC0000" android:pathData="M0 137.1L640 137.1L640 171.4L0 171.4Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M0 171.4L640 171.4L640 205.7L0 205.7Z"/>
+    <path android:fillColor="#CC0000" android:pathData="M0 205.7L640 205.7L640 240L0 240Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M0 240L640 240L640 274.3L0 274.3Z"/>
+    <path android:fillColor="#CC0000" android:pathData="M0 274.3L640 274.3L640 308.6L0 308.6Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M0 308.6L640 308.6L640 342.9L0 342.9Z"/>
+    <path android:fillColor="#CC0000" android:pathData="M0 342.9L640 342.9L640 377L0 377Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M0 377.1L640 377.1L640 411.4L0 411.4Z"/>
+    <path android:fillColor="#CC0000" android:pathData="M0 411.4L640 411.4L640 445.7L0 445.7Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M0 445.7L640 445.7L640 480L0 480Z"/>
+    <path android:fillColor="#000066" android:pathData="M0 0.5L320 0.5L320 274.8L0 274.8Z"/>
+    <path android:fillColor="#FFCC00" android:pathData="M207.5 73.8L213.5 114.5L236.5 80.5L224.1 119.7L259.6 98.9L231.5 128.9L272.5 125.7L234.2 140.5L272.5 155.3L231.5 152.1L259.6 182.1L224.1 161.3L236.4 200.6L213.4 166.5L207.4 207.2L201.5 166.5L178.5 200.5L190.9 161.3L155.4 182.1L183.4 152.1L142.4 155.3L180.8 140.5L142.5 125.7L183.5 128.9L155.4 98.9L190.9 119.7L178.5 80.4L201.5 114.5ZM174.2 75.5A71 71 0 0 0 74.2 140.5A71 71 0 0 0 174.2 205.5A80 80 0 0 1 91 211.7A80 80 0 0 1 47.6 140.5A80 80 0 0 1 174.2 75.5"/>
+</vector>
