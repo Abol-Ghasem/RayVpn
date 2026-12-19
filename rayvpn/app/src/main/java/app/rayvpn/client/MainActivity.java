@@ -444,10 +444,6 @@ public class MainActivity extends Activity {
             toast(getString(R.string.msg_no_servers));
             return;
         }
-        if (mode == ServerSelector.Mode.SERVERS && !store.hasExplicitSelection()) {
-            toast(getString(R.string.msg_pick_server));
-            return;
-        }
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
@@ -470,8 +466,8 @@ public class MainActivity extends Activity {
     private void startTunnel() {
         Intent intent = new Intent(this, VpnTunnelService.class);
         intent.putExtra(VpnTunnelService.EXTRA_MODE, mode.key);
-        if (mode == ServerSelector.Mode.SERVERS && store.hasExplicitSelection()) {
-            // اتصال مستقیم به سرور لمس‌شده؛ بدون مرحلهٔ انتخاب خودکار.
+        if (mode == ServerSelector.Mode.SERVERS && !store.profiles.isEmpty()) {
+            // اتصال مستقیم: سرور لمس‌شده، وگرنه اولین سرور لیست — دکمه همیشه کار می‌کند.
             intent.putExtra(VpnTunnelService.EXTRA_PROFILE_ID, store.selected().id);
         }
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent);
@@ -729,17 +725,10 @@ public class MainActivity extends Activity {
         boolean show = mode == ServerSelector.Mode.SERVERS;
         serversSection.setVisibility(show ? View.VISIBLE : View.GONE);
         if (!show || serversPanel == null) return;
-        // هنگام اتصال فیلتر مردگان اعمال نمی‌شود (لیست نباید بعد از وصل‌شدن خالی شود)
-        // و هیچ پینگ خودکاری در کار نیست.
-        boolean locked = busy(VpnTunnelService.state);
-        ArrayList<Profile> alive = new ArrayList<>();
-        for (Profile p : store.profiles) {
-            if (!locked && ReportSync.isDead(p)) continue;
-            if (p.address == null || p.address.isEmpty()) continue;
-            alive.add(p);
-        }
-        serversPanel.refresh(alive, persian);
-        boolean canPing = !locked && serversPanel.hasRows();
+        // بدون هیچ فیلتری: لیست فقط وقتی خالی می‌شود که اصلاً سروری نباشد.
+        ArrayList<Profile> all = new ArrayList<>(store.profiles);
+        serversPanel.refresh(all, persian);
+        boolean canPing = !busy(VpnTunnelService.state) && serversPanel.hasRows();
         serversPingPill.setEnabled(canPing);
         serversPingPill.setAlpha(canPing ? 1f : 0.45f);
     }

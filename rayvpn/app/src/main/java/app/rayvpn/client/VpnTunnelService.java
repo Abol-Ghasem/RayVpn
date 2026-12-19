@@ -95,9 +95,10 @@ public class VpnTunnelService extends VpnService implements CoreCallbackHandler 
     public int onStartCommand(Intent intent, int flags, int startId) {
         startForeground(NOTIF, notification(getString(R.string.svc_title), getString(R.string.svc_preparing), false));
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            workerHandler.post(new Runnable() {
+            session.incrementAndGet();   // اتصال در حال شروع همین حالا باطل شود
+            new Thread(new Runnable() {
                 @Override public void run() { stopTunnel("قطع شد"); }
-            });
+            }, "rayvpn-stop").start();
             return START_NOT_STICKY;
         }
         String profileId = intent == null ? null : intent.getStringExtra(EXTRA_PROFILE_ID);
@@ -245,6 +246,17 @@ public class VpnTunnelService extends VpnService implements CoreCallbackHandler 
                 if (core.getIsRunning()) core.stopLoop();
                 core.startLoop(config, fd);
             }
+            if (session.get() != mine) {
+                // وسط کار قطع شد؛ هسته و تونل را جمع کن و ادامه نده
+                try {
+                    synchronized (coreLock) {
+                        if (core != null && core.getIsRunning()) core.stopLoop();
+                    }
+                } catch (Exception ignored) {
+                }
+                closeTun();
+                return;
+            }
             startTraffic();
             setState(STATE_CONNECTED, getString(R.string.svc_ip), profile.id);
             updateNotification(getString(R.string.svc_connected), getString(R.string.svc_ip), true);
@@ -260,6 +272,7 @@ public class VpnTunnelService extends VpnService implements CoreCallbackHandler 
             } catch (Exception ignored) {
             }
             closeTun();
+            if (session.get() != mine) return;   // کاربر وسط کار قطع کرده؛ UI با stopTunnel درست شده
             session.incrementAndGet();
             setState(STATE_ERROR, msg, "");
             stopForeground(true);
@@ -283,6 +296,8 @@ public class VpnTunnelService extends VpnService implements CoreCallbackHandler 
                         exitCountry = info.country;
                         exitCode = info.code;
                         exitFailed = false;
+                        // کشور واقعیِ همین سرور را برای همیشه یاد بگیر (دقیق‌تر از IP دیتابیس)
+                        GeoStore.learn(VpnTunnelService.this, activeId, info.code);
                         setState(STATE_CONNECTED, "", null);
                         updateNotification(getString(R.string.svc_connected), exitLine(), true);
                         return;
@@ -344,6 +359,10 @@ public class VpnTunnelService extends VpnService implements CoreCallbackHandler 
     private void stopTunnel(String message) {
         if (message == null) message = getString(R.string.svc_stopped);
         session.incrementAndGet();
+        // UI زود آزاد شود — حتی اگر بستن هسته منتظر قفل بماند
+        setState(STATE_IDLE, message, "");
+        stopForeground(true);
+        stopSelf();
         synchronized (coreLock) {
             try {
                 if (core != null && core.getIsRunning()) core.stopLoop();
@@ -359,10 +378,7 @@ public class VpnTunnelService extends VpnService implements CoreCallbackHandler 
         exitFailed = false;
         stopTraffic();
         sessionStartedAt = 0L;
-        setState(STATE_IDLE, message, "");
         traffic = "";
-        stopForeground(true);
-        stopSelf();
     }
 
     private void closeTun() {
@@ -464,10 +480,13 @@ public class VpnTunnelService extends VpnService implements CoreCallbackHandler 
 
     public static void requestStop(android.content.Context context, final String message) {
         VpnTunnelService live = running;
-        if (live != null && live.workerHandler != null) {
-            live.workerHandler.post(new Runnable() {
+        if (live != null) {
+            // فوراً session را باطل کن و روی thread جداگانه قطع کن تا پشتِ شروعِ
+            // مسدودشدهٔ هسته صف نشود (دکمهٔ قطع همیشه جواب می‌دهد).
+            live.session.incrementAndGet();
+            new Thread(new Runnable() {
                 @Override public void run() { live.stopTunnel(message); }
-            });
+            }, "rayvpn-stop").start();
             return;
         }
         Intent i = new Intent(context, VpnTunnelService.class);
