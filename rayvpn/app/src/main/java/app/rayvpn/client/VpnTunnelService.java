@@ -30,6 +30,8 @@ public class VpnTunnelService extends VpnService implements CoreCallbackHandler 
     public static final String ACTION_STOP = "app.rayvpn.client.STOP";
     public static final String ACTION_STATE = "app.rayvpn.client.STATE";
     public static final String EXTRA_MODE = "mode";
+    /** اتصال مستقیم به سرور انتخاب‌شده در بخش «سرورها» (بدون انتخاب خودکار). */
+    public static final String EXTRA_PROFILE_ID = "profileId";
 
     public static final String STATE_IDLE = "idle";
     public static final String STATE_CONNECTING = "connecting";
@@ -98,8 +100,13 @@ public class VpnTunnelService extends VpnService implements CoreCallbackHandler 
             });
             return START_NOT_STICKY;
         }
-        String modeKey = intent == null ? "" : intent.getStringExtra(EXTRA_MODE);
-        beginSelection(ServerSelector.Mode.fromKey(modeKey));
+        String profileId = intent == null ? null : intent.getStringExtra(EXTRA_PROFILE_ID);
+        if (profileId != null && !profileId.isEmpty()) {
+            beginDirect(profileId);
+        } else {
+            String modeKey = intent == null ? "" : intent.getStringExtra(EXTRA_MODE);
+            beginSelection(ServerSelector.Mode.fromKey(modeKey));
+        }
         return START_NOT_STICKY;
     }
 
@@ -119,6 +126,45 @@ public class VpnTunnelService extends VpnService implements CoreCallbackHandler 
         new Thread(new Runnable() {
             @Override public void run() { selectAndConnect(mode, mine); }
         }, "rayvpn-select").start();
+    }
+
+    /** اتصال مستقیم به یک profile مشخص (لمس ردیف در بخش «سرورها»). */
+    private void beginDirect(final String profileId) {
+        final int mine = session.incrementAndGet();
+        exitIp = "";
+        exitCountry = "";
+        exitCode = "";
+        exitFailed = false;
+        stopTraffic();
+        sessionStartedAt = 0L;
+        bytesDown = 0L;
+        bytesUp = 0L;
+        setState(STATE_CONNECTING, getString(R.string.svc_selecting), null);
+        new Thread(new Runnable() {
+            @Override public void run() { directConnect(profileId, mine); }
+        }, "rayvpn-direct").start();
+    }
+
+    private void directConnect(String profileId, final int mine) {
+        final Profile chosen;
+        try {
+            ConfigStore store = new ConfigStore(this);
+            store.load();
+            chosen = store.byId(profileId);
+            if (session.get() != mine) return;
+            if (chosen == null) {
+                failSession(mine, getString(R.string.msg_server_missing));
+                return;
+            }
+        } catch (Throwable e) {
+            String msg = e.getMessage() == null ? getString(R.string.hero_error) : e.getMessage();
+            failSession(mine, msg);
+            return;
+        }
+        ServerCache.flush();
+        workerHandler.post(new Runnable() {
+            @Override public void run() { startTunnel(mine, chosen); }
+        });
     }
 
     private void selectAndConnect(ServerSelector.Mode mode, final int mine) {
