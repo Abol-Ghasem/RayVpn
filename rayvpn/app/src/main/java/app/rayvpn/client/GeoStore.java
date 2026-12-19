@@ -26,16 +26,20 @@ final class GeoStore {
 
     private static final String PREFS = "rayvpn_geo";
     private static final String KEY = "all";
+    /** profileId -> کد کشور واقعیِ خروجی، هنگامی که کاربر به آن سرور وصل شد. */
+    private static final String KEY_LEARNED = "learned";
     private static final String BATCH_URL =
             "http://ip-api.com/batch?fields=status,country,countryCode,query";
     private static final int CHUNK = 100;
     private static final int TIMEOUT_MS = 8000;
     /** حد فاصل دو تلاش برای یک نشانی ناشناخته. */
-    private static final long RETRY_MS = 5L * 60 * 1000;
+    private static final long RETRY_MS = 60L * 1000;
 
     private static final Object LOCK = new Object();
     /** نشانی -> [cc, نام انگلیسی]. */
     private static final Map<String, String[]> CACHE = new HashMap<>();
+    /** profileId -> cc (یادگیری از اتصال واقعی). */
+    private static final Map<String, String> LEARNED = new HashMap<>();
     /** آخرین تلاش برای هر نشانی (فقط در حافظهٔ اجرا). */
     private static final Map<String, Long> attempted = new HashMap<>();
     private static boolean loaded;
@@ -58,7 +62,43 @@ final class GeoStore {
                 }
             } catch (Throwable ignored) {
             }
+            try {
+                SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                JSONObject learned = new JSONObject(sp.getString(KEY_LEARNED, "{}"));
+                java.util.Iterator<String> lids = learned.keys();
+                while (lids.hasNext()) {
+                    String id = lids.next();
+                    String cc = learned.optString(id, "");
+                    if (cc != null && !cc.isEmpty()) LEARNED.put(id, cc);
+                }
+            } catch (Throwable ignored) {
+            }
             loaded = true;
+        }
+    }
+
+    /** کشور واقعیِ یک سرور را از اتصال قبلی یاد می‌گیرد (دقیق‌تر از هر دیتابیس IP). */
+    static void learn(Context context, String profileId, String cc) {
+        if (profileId == null || profileId.isEmpty() || cc == null || cc.isEmpty()) return;
+        ensureLoaded(context);
+        synchronized (LOCK) {
+            LEARNED.put(profileId, cc);
+            try {
+                JSONObject all = new JSONObject();
+                for (Map.Entry<String, String> e : LEARNED.entrySet()) all.put(e.getKey(), e.getValue());
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .edit().putString(KEY_LEARNED, all.toString()).apply();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    static String learnedCode(Context context, String profileId) {
+        if (profileId == null || profileId.isEmpty()) return "";
+        ensureLoaded(context);
+        synchronized (LOCK) {
+            String cc = LEARNED.get(profileId);
+            return cc == null ? "" : cc;
         }
     }
 
@@ -88,6 +128,18 @@ final class GeoStore {
             if (entry != null && entry[1] != null && !entry[1].isEmpty()) return entry[1];
             return cc;
         }
+    }
+
+    /** نام نمایشی برای یک کد کشور: فارسی، بعد انگلیسی، وگرنه خودِ کد. */
+    static String countryForCode(Context context, String cc, boolean persian) {
+        if (cc == null || cc.isEmpty()) return "";
+        if (persian) {
+            String fa = FA_NAMES.get(cc);
+            if (fa != null) return fa;
+        }
+        String en = EN_NAMES.get(cc);
+        if (en != null) return en;
+        return cc;
     }
 
     /**
@@ -127,40 +179,19 @@ final class GeoStore {
         }, "rayvpn-geo").start();
     }
 
-    /** ابتدا ip-api (دسته‌ای) و بعد منابع HTTPS برای جاهای خالی؛ همه با IP حل‌شده. */
+    /** ابتدا ip-api (دسته‌ای، بدون DNS محلی — سریع) و بعد منابع HTTPS برای جاهای خالی. */
     private static void lookup(Context context, List<String> hosts) {
-        // نشانی‌ها را محلی به IP تبدیل می‌کنیم تا همهٔ منابع یک کلید ببینند
-        final Map<String, List<String>> ipHosts = new java.util.LinkedHashMap<>();
-        List<String> ips = new ArrayList<>();
-        for (String host : hosts) {
-            String ip = resolve(host);
-            if (ip == null || ip.isEmpty()) continue;
-            List<String> list = ipHosts.get(ip);
-            if (list == null) {
-                list = new ArrayList<>();
-                ipHosts.put(ip, list);
-                ips.add(ip);
-            }
-            if (!list.contains(host)) list.add(host);
+        List<String> sent = new ArrayList<>(hosts);
+        for (int i = 0; i < sent.size(); i += CHUNK) {
+            batchIpApi(context, sent.subList(i, Math.min(i + CHUNK, sent.size())));
         }
-        if (ips.isEmpty()) return;
-
-        for (int i = 0; i < ips.size(); i += CHUNK) {
-            batchIpApi(context, ips.subList(i, Math.min(i + CHUNK, ips.size())), ipHosts);
-        }
-
         final List<String> left = new ArrayList<>();
         synchronized (LOCK) {
-            for (String ip : ips) {
-                for (String h : ipHosts.get(ip)) {
-                    if (!CACHE.containsKey(h)) {
-                        left.add(ip);
-                        break;
-                    }
-                }
+            for (String h : sent) {
+                if (!CACHE.containsKey(h)) left.add(h);
             }
         }
-        if (!left.isEmpty()) httpsFallback(context, left, ipHosts);
+        if (!left.isEmpty()) httpsFallback(context, left);
     }
 
     private static String resolve(String host) {
@@ -172,14 +203,13 @@ final class GeoStore {
         }
     }
 
-    private static void batchIpApi(Context context, List<String> ips,
-                                   Map<String, List<String>> ipHosts) {
+    private static void batchIpApi(Context context, List<String> hosts) {
         HttpURLConnection conn = null;
         try {
             JSONArray body = new JSONArray();
-            for (String ip : ips) {
+            for (String host : hosts) {
                 JSONObject item = new JSONObject();
-                item.put("ip", ip);
+                item.put("ip", host);
                 body.put(item);
             }
             conn = (HttpURLConnection) new URL(BATCH_URL).openConnection();
@@ -193,21 +223,34 @@ final class GeoStore {
             out.close();
             if (conn.getResponseCode() != 200) return;
             JSONArray results = new JSONArray(readAll(conn));
+            java.util.Set<String> sent = new java.util.HashSet<>(hosts);
+            java.util.List<JSONObject> rows = new ArrayList<>();
+            for (int i = 0; i < results.length(); i++) {
+                JSONObject r = results.optJSONObject(i);
+                if (r != null) rows.add(r);
+            }
             synchronized (LOCK) {
                 boolean any = false;
-                for (int i = 0; i < results.length(); i++) {
-                    JSONObject r = results.optJSONObject(i);
-                    if (r == null) continue;
-                    String ip = r.optString("query", "");
-                    if (ip.isEmpty() || !"success".equals(r.optString("status", ""))) continue;
-                    List<String> hs = ipHosts.get(ip);
-                    if (hs == null) continue;
-                    String cc = r.optString("countryCode", "");
-                    String name = r.optString("country", "");
-                    for (String h : hs) {
-                        CACHE.put(h, new String[]{cc == null ? "" : cc, name == null ? "" : name});
-                    }
+                // ۱) تطابق با query (همان ورودیِ فرستاده‌شده)
+                for (JSONObject r : rows) {
+                    if (!"success".equals(r.optString("status", ""))) continue;
+                    String q = r.optString("query", "");
+                    if (q.isEmpty() || !sent.contains(q)) continue;
+                    CACHE.put(q, new String[]{r.optString("countryCode", ""),
+                            r.optString("country", "")});
                     any = true;
+                }
+                // ۲) پاسخ‌های هم‌تعدادی که query نخوانده بودند: با ترتیب اتصال
+                if (rows.size() == hosts.size()) {
+                    for (int i = 0; i < hosts.size(); i++) {
+                        String h = hosts.get(i);
+                        if (CACHE.containsKey(h)) continue;
+                        JSONObject r = rows.get(i);
+                        if (!"success".equals(r.optString("status", ""))) continue;
+                        CACHE.put(h, new String[]{r.optString("countryCode", ""),
+                                r.optString("country", "")});
+                        any = true;
+                    }
                 }
                 if (any) persist(context);
             }
@@ -217,26 +260,26 @@ final class GeoStore {
         }
     }
 
-    /** جاهای خالی را با ipwho.is و بعد ipapi.co (هر دو HTTPS) با ۶ نخ پر می‌کنیم. */
-    private static void httpsFallback(Context context, final List<String> ips,
-                                      final Map<String, List<String>> ipHosts) {
+    /** جاهای خالی را با resolve محلی + ipwho.is و بعد ipapi.co (هر دو HTTPS) با ۶ نخ. */
+    private static void httpsFallback(Context context, final List<String> hosts) {
         final java.util.concurrent.ConcurrentLinkedQueue<String> queue =
-                new java.util.concurrent.ConcurrentLinkedQueue<>(ips);
+                new java.util.concurrent.ConcurrentLinkedQueue<>(hosts);
         Thread[] workers = new Thread[6];
         for (int i = 0; i < workers.length; i++) {
             workers[i] = new Thread(new Runnable() {
                 @Override public void run() {
-                    String ip;
-                    while ((ip = queue.poll()) != null) {
+                    String host;
+                    while ((host = queue.poll()) != null) {
+                        synchronized (LOCK) {
+                            if (CACHE.containsKey(host)) continue;
+                        }
+                        String ip = resolve(host);
+                        if (ip == null || ip.isEmpty()) continue;
                         String[] found = ipwho(ip);
                         if (found == null) found = ipapi(ip);
                         if (found == null) continue;
-                        List<String> hs = ipHosts.get(ip);
-                        if (hs == null) continue;
                         synchronized (LOCK) {
-                            for (String h : hs) {
-                                CACHE.put(h, new String[]{found[0], found[1]});
-                            }
+                            CACHE.put(host, found);
                             persist(context);
                         }
                     }
@@ -430,5 +473,135 @@ final class GeoStore {
         FA_NAMES.put("LA", "لائوس");
         FA_NAMES.put("KH", "کامبوج");
         FA_NAMES.put("MM", "میانمار");
+    }
+
+    /** نام انگلیسی رایج کشورها (وقتی ترجمهٔ فارسی نداریم یا کشور از اتصال یاد گرفته شده). */
+    private static final Map<String, String> EN_NAMES = new HashMap<>();
+    static {
+        EN_NAMES.put("US", "United States");
+        EN_NAMES.put("DE", "Germany");
+        EN_NAMES.put("NL", "Netherlands");
+        EN_NAMES.put("FR", "France");
+        EN_NAMES.put("GB", "United Kingdom");
+        EN_NAMES.put("TR", "Turkey");
+        EN_NAMES.put("AE", "United Arab Emirates");
+        EN_NAMES.put("SE", "Sweden");
+        EN_NAMES.put("NO", "Norway");
+        EN_NAMES.put("FI", "Finland");
+        EN_NAMES.put("DK", "Denmark");
+        EN_NAMES.put("CH", "Switzerland");
+        EN_NAMES.put("AT", "Austria");
+        EN_NAMES.put("BE", "Belgium");
+        EN_NAMES.put("IT", "Italy");
+        EN_NAMES.put("ES", "Spain");
+        EN_NAMES.put("PT", "Portugal");
+        EN_NAMES.put("PL", "Poland");
+        EN_NAMES.put("CZ", "Czechia");
+        EN_NAMES.put("RO", "Romania");
+        EN_NAMES.put("BG", "Bulgaria");
+        EN_NAMES.put("GR", "Greece");
+        EN_NAMES.put("HU", "Hungary");
+        EN_NAMES.put("UA", "Ukraine");
+        EN_NAMES.put("RU", "Russia");
+        EN_NAMES.put("CA", "Canada");
+        EN_NAMES.put("AU", "Australia");
+        EN_NAMES.put("NZ", "New Zealand");
+        EN_NAMES.put("JP", "Japan");
+        EN_NAMES.put("KR", "South Korea");
+        EN_NAMES.put("SG", "Singapore");
+        EN_NAMES.put("HK", "Hong Kong");
+        EN_NAMES.put("TW", "Taiwan");
+        EN_NAMES.put("MY", "Malaysia");
+        EN_NAMES.put("IN", "India");
+        EN_NAMES.put("ID", "Indonesia");
+        EN_NAMES.put("TH", "Thailand");
+        EN_NAMES.put("PH", "Philippines");
+        EN_NAMES.put("VN", "Vietnam");
+        EN_NAMES.put("EG", "Egypt");
+        EN_NAMES.put("SA", "Saudi Arabia");
+        EN_NAMES.put("QA", "Qatar");
+        EN_NAMES.put("KW", "Kuwait");
+        EN_NAMES.put("BH", "Bahrain");
+        EN_NAMES.put("OM", "Oman");
+        EN_NAMES.put("JO", "Jordan");
+        EN_NAMES.put("IL", "Israel");
+        EN_NAMES.put("KE", "Kenya");
+        EN_NAMES.put("NG", "Nigeria");
+        EN_NAMES.put("ZA", "South Africa");
+        EN_NAMES.put("MA", "Morocco");
+        EN_NAMES.put("DZ", "Algeria");
+        EN_NAMES.put("TN", "Tunisia");
+        EN_NAMES.put("CY", "Cyprus");
+        EN_NAMES.put("MT", "Malta");
+        EN_NAMES.put("IS", "Iceland");
+        EN_NAMES.put("IE", "Ireland");
+        EN_NAMES.put("LU", "Luxembourg");
+        EN_NAMES.put("SK", "Slovakia");
+        EN_NAMES.put("SI", "Slovenia");
+        EN_NAMES.put("HR", "Croatia");
+        EN_NAMES.put("RS", "Serbia");
+        EN_NAMES.put("LT", "Lithuania");
+        EN_NAMES.put("LV", "Latvia");
+        EN_NAMES.put("EE", "Estonia");
+        EN_NAMES.put("BY", "Belarus");
+        EN_NAMES.put("MD", "Moldova");
+        EN_NAMES.put("GE", "Georgia");
+        EN_NAMES.put("AM", "Armenia");
+        EN_NAMES.put("AZ", "Azerbaijan");
+        EN_NAMES.put("KZ", "Kazakhstan");
+        EN_NAMES.put("UZ", "Uzbekistan");
+        EN_NAMES.put("PK", "Pakistan");
+        EN_NAMES.put("BD", "Bangladesh");
+        EN_NAMES.put("LK", "Sri Lanka");
+        EN_NAMES.put("NP", "Nepal");
+        EN_NAMES.put("MN", "Mongolia");
+        EN_NAMES.put("PE", "Peru");
+        EN_NAMES.put("CL", "Chile");
+        EN_NAMES.put("AR", "Argentina");
+        EN_NAMES.put("BR", "Brazil");
+        EN_NAMES.put("MX", "Mexico");
+        EN_NAMES.put("CO", "Colombia");
+        EN_NAMES.put("VE", "Venezuela");
+        EN_NAMES.put("EC", "Ecuador");
+        EN_NAMES.put("UY", "Uruguay");
+        EN_NAMES.put("PY", "Paraguay");
+        EN_NAMES.put("BO", "Bolivia");
+        EN_NAMES.put("CR", "Costa Rica");
+        EN_NAMES.put("PA", "Panama");
+        EN_NAMES.put("GT", "Guatemala");
+        EN_NAMES.put("HN", "Honduras");
+        EN_NAMES.put("SV", "El Salvador");
+        EN_NAMES.put("NI", "Nicaragua");
+        EN_NAMES.put("DO", "Dominican Republic");
+        EN_NAMES.put("JM", "Jamaica");
+        EN_NAMES.put("TT", "Trinidad and Tobago");
+        EN_NAMES.put("HT", "Haiti");
+        EN_NAMES.put("MG", "Madagascar");
+        EN_NAMES.put("MU", "Mauritius");
+        EN_NAMES.put("SC", "Seychelles");
+        EN_NAMES.put("FJ", "Fiji");
+        EN_NAMES.put("LA", "Laos");
+        EN_NAMES.put("KH", "Cambodia");
+        EN_NAMES.put("MM", "Myanmar");
+        EN_NAMES.put("AF", "Afghanistan");
+        EN_NAMES.put("IQ", "Iraq");
+        EN_NAMES.put("IR", "Iran");
+        EN_NAMES.put("SY", "Syria");
+        EN_NAMES.put("LB", "Lebanon");
+        EN_NAMES.put("PS", "Palestine");
+        EN_NAMES.put("YE", "Yemen");
+        EN_NAMES.put("SD", "Sudan");
+        EN_NAMES.put("LY", "Libya");
+        EN_NAMES.put("ZW", "Zimbabwe");
+        EN_NAMES.put("ZM", "Zambia");
+        EN_NAMES.put("TZ", "Tanzania");
+        EN_NAMES.put("UG", "Uganda");
+        EN_NAMES.put("ET", "Ethiopia");
+        EN_NAMES.put("GH", "Ghana");
+        EN_NAMES.put("CI", "Ivory Coast");
+        EN_NAMES.put("SN", "Senegal");
+        EN_NAMES.put("CM", "Cameroon");
+        EN_NAMES.put("RW", "Rwanda");
+        EN_NAMES.put("QA", "Qatar");
     }
 }

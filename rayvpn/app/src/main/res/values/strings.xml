@@ -117,7 +117,7 @@
     <string name="mode_servers_hint">لمس یک سرور یعنی اتصال فوری</string>
     <string name="servers_ping_desc">پینگ همه سرورها</string>
     <string name="servers_update_desc">بروزرسانی کانفیگ‌ها از منبع</string>
-    <string name="servers_empty_list">سرور سالمی برای نمایش نیست</string>
+    <string name="servers_empty_list">سروری در لیست نیست</string>
     <string name="msg_pick_server">برای اتصال، یک سرور را لمس کن</string>
     <string name="msg_server_missing">سرور انتخاب‌شده پیدا نشد</string>
 </resources>

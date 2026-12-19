@@ -84,7 +84,20 @@ final class ServersPanel {
             rebuild(alive);
         } else {
             updateEmpty();
+            applyCountries();   // مثلاً کشور تازه‌یادگرفته‌شده از اتصال
+            GeoStore.ensure(context, hostsOf(), new Runnable() {
+                @Override public void run() { applyCountries(); }
+            });
         }
+    }
+
+    private List<String> hostsOf() {
+        List<String> hosts = new ArrayList<>();
+        for (Row row : rows) {
+            String a = row.profile.address;
+            if (a != null && !a.isEmpty() && !hosts.contains(a)) hosts.add(a);
+        }
+        return hosts;
     }
 
     boolean hasRows() {
@@ -173,7 +186,10 @@ final class ServersPanel {
         boolean fa = persian;
         for (Row row : rows) {
             String host = row.profile.address == null ? "" : row.profile.address;
-            String cc = GeoStore.code(context, host);
+            // کشور یادگرفته‌شده از اتصال واقعی، دقیق‌تر از هر دیتابیس IP است (بخصوص
+            // برای دامنه‌های پشت CDN که IP لبهٔ آمریکا می‌دهد).
+            String cc = GeoStore.learnedCode(context, row.profile.id);
+            if (cc.isEmpty()) cc = GeoStore.code(context, host);
             int res = 0;
             if (!cc.isEmpty()) {
                 String name = "flag_" + cc.toLowerCase(java.util.Locale.US).replace('-', '_');
@@ -181,7 +197,7 @@ final class ServersPanel {
                         context.getPackageName());
             }
             row.flag.setImageResource(res != 0 ? res : R.drawable.ic_globe);
-            String text = GeoStore.country(context, host, fa);
+            String text = GeoStore.countryForCode(context, cc, fa);
             if (text == null || text.isEmpty()) {
                 text = cc.isEmpty() ? context.getString(R.string.country_unknown) : cc;
             }
