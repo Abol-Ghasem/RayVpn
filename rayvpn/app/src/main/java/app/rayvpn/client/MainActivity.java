@@ -91,7 +91,8 @@ public class MainActivity extends Activity {
 
     private LinearLayout serversSection;
     private LinearLayout serversList;
-    private ImageView serversPingBtn;
+    private RayText serversPingPill;
+    private ImageView serversUpdateBtn;
     private RayText serversEmpty;
     private ServersPanel serversPanel;
 
@@ -225,14 +226,30 @@ public class MainActivity extends Activity {
 
         serversSection = findViewById(R.id.serversSection);
         serversList = findViewById(R.id.serversList);
-        serversPingBtn = findViewById(R.id.serversPingBtn);
+        serversPingPill = findViewById(R.id.serversPingPill);
+        serversUpdateBtn = findViewById(R.id.serversUpdateBtn);
         serversEmpty = findViewById(R.id.serversEmpty);
-        serversPanel = new ServersPanel(this, serversList, serversPingBtn, serversEmpty,
+        serversPanel = new ServersPanel(this, serversList, serversPingPill, serversEmpty,
                 new ServersPanel.Listener() {
                     @Override public void onServerTap(Profile profile) {
                         tapServer(profile);
                     }
                 });
+        Ui.pressable(serversPingPill);
+        Ui.pressable(serversUpdateBtn);
+        serversPingPill.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Ui.bounce(v);
+                if (busy(VpnTunnelService.state)) return;   // هنگام اتصال اصلاً پینگ نگیر
+                serversPanel.startPing();
+            }
+        });
+        serversUpdateBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Ui.bounce(v);
+                ConfigSync.syncNow(true);   // کشیدن لیست تازه از منبع
+            }
+        });
 
         tabConnect = findViewById(R.id.tabConnect);
         tabStats = findViewById(R.id.tabStats);
@@ -712,14 +729,19 @@ public class MainActivity extends Activity {
         boolean show = mode == ServerSelector.Mode.SERVERS;
         serversSection.setVisibility(show ? View.VISIBLE : View.GONE);
         if (!show || serversPanel == null) return;
+        // هنگام اتصال فیلتر مردگان اعمال نمی‌شود (لیست نباید بعد از وصل‌شدن خالی شود)
+        // و هیچ پینگ خودکاری در کار نیست.
+        boolean locked = busy(VpnTunnelService.state);
         ArrayList<Profile> alive = new ArrayList<>();
         for (Profile p : store.profiles) {
-            if (ReportSync.isDead(p)) continue;
+            if (!locked && ReportSync.isDead(p)) continue;
             if (p.address == null || p.address.isEmpty()) continue;
             alive.add(p);
         }
         serversPanel.refresh(alive, persian);
-        serversPanel.autoPingIfStale();
+        boolean canPing = !locked && serversPanel.hasRows();
+        serversPingPill.setEnabled(canPing);
+        serversPingPill.setAlpha(canPing ? 1f : 0.45f);
     }
 
     private void style(RayText view, boolean selected, boolean locked) {

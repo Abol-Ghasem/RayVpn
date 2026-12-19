@@ -176,7 +176,15 @@ public final class ReportSync {
 
     // ── one round ──────────────────────────────────────────────────────────
 
+    /** هنگام اتصال/اتصال‌درحال‌انجام هیچ پینگی نمی‌گیریم (نه شروع، نه نشر نتیجه). */
+    private static boolean busyState() {
+        String s = VpnTunnelService.state;
+        return VpnTunnelService.STATE_CONNECTING.equals(s)
+                || VpnTunnelService.STATE_CONNECTED.equals(s);
+    }
+
     private static void round() {
+        if (busyState()) return;   // کاربر وصل است: نه جارو، نه گزارش
         ConfigStore store = new ConfigStore(app);
         store.load();
         List<Profile> profiles = store.profiles;
@@ -194,6 +202,7 @@ public final class ReportSync {
 
         Map<String, Integer> pings = sweep(profiles);
         if (pings.isEmpty()) return;   // nothing reportable (all UDP / no credentials)
+        if (busyState()) return;       // وسط جارو وصل شد؛ نتایج نیمه‌کاره را نشر نده
 
         publishLocal(pings);           // local results stand even if the network fails
         postResults(currentNet, pings);
