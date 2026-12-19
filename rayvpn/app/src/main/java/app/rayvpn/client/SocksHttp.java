@@ -17,9 +17,10 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /**
- * Tiny HTTP/1.1 GET client that goes through a loopback SOCKS5 inbound with
- * username/password. Used only by the app itself (speed test and exit IP lookup),
- * so it reads at most {@code maxBytes} of body and never follows redirects.
+ * Tiny HTTP/1.1 client (GET and POST) that goes through a loopback SOCKS5 inbound with
+ * username/password. Used only by the app itself (speed test, exit IP lookup and the
+ * ranking report), so it reads at most {@code maxBytes} of body; redirects are surfaced
+ * via {@link Result#location} for the caller to follow.
  */
 final class SocksHttp {
     private static final int MAX_LINE = 8192;
@@ -29,12 +30,19 @@ final class SocksHttp {
         final byte[] body;
         final long bodyBytes;
         final long elapsedNs;
+        /** {@code Location} header of a redirect response (empty otherwise). */
+        final String location;
 
         Result(int status, byte[] body, long bodyBytes, long elapsedNs) {
+            this(status, body, bodyBytes, elapsedNs, "");
+        }
+
+        Result(int status, byte[] body, long bodyBytes, long elapsedNs, String location) {
             this.status = status;
             this.body = body;
             this.bodyBytes = bodyBytes;
             this.elapsedNs = elapsedNs;
+            this.location = location == null ? "" : location;
         }
     }
 
@@ -47,6 +55,23 @@ final class SocksHttp {
     static Result get(boolean tls, String host, int targetPort, String path,
                       int socksPort, String user, String pass,
                       int maxBytes, int timeoutMs) throws IOException {
+        return exchange("GET", null, null, tls, host, targetPort, path,
+                socksPort, user, pass, maxBytes, timeoutMs);
+    }
+
+    /** Same as {@link #get} but sends {@code body} as a POST with {@code contentType}. */
+    static Result post(boolean tls, String host, int targetPort, String path,
+                       byte[] body, String contentType,
+                       int socksPort, String user, String pass,
+                       int maxBytes, int timeoutMs) throws IOException {
+        return exchange("POST", body, contentType, tls, host, targetPort, path,
+                socksPort, user, pass, maxBytes, timeoutMs);
+    }
+
+    private static Result exchange(String method, byte[] body, String contentType,
+                                   boolean tls, String host, int targetPort, String path,
+                                   int socksPort, String user, String pass,
+                                   int maxBytes, int timeoutMs) throws IOException {
         Socket raw = new Socket();
         Socket sock = null;
         try {
@@ -71,15 +96,23 @@ final class SocksHttp {
                 sock = ssl;
             }
 
-            String request = "GET " + path + " HTTP/1.1\r\n"
-                    + "Host: " + host + "\r\n"
-                    + "User-Agent: RayVPN\r\n"
-                    + "Accept: */*\r\n"
-                    + "Accept-Encoding: identity\r\n"
-                    + "Connection: close\r\n\r\n";
+            StringBuilder head = new StringBuilder(256);
+            head.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
+            head.append("Host: ").append(host).append("\r\n");
+            head.append("User-Agent: RayVPN\r\n");
+            head.append("Accept: */*\r\n");
+            head.append("Accept-Encoding: identity\r\n");
+            if (body != null) {
+                head.append("Content-Type: ")
+                        .append(contentType == null || contentType.isEmpty() ? "application/json" : contentType)
+                        .append("\r\n");
+                head.append("Content-Length: ").append(body.length).append("\r\n");
+            }
+            head.append("Connection: close\r\n\r\n");
             OutputStream out = sock.getOutputStream();
             long start = System.nanoTime();
-            out.write(request.getBytes(StandardCharsets.US_ASCII));
+            out.write(head.toString().getBytes(StandardCharsets.US_ASCII));
+            if (body != null) out.write(body);
             out.flush();
 
             InputStream in = new BufferedInputStream(sock.getInputStream(), 16384);
@@ -87,6 +120,7 @@ final class SocksHttp {
             int status = parseStatus(statusLine);
             long contentLength = -1;
             boolean chunked = false;
+            String location = "";
             while (true) {
                 String line = readLine(in);
                 if (line.isEmpty()) break;
@@ -101,6 +135,8 @@ final class SocksHttp {
                     }
                 } else if (name.equals("transfer-encoding") && value.toLowerCase(Locale.US).contains("chunked")) {
                     chunked = true;
+                } else if (name.equals("location")) {
+                    location = value;
                 }
             }
 
@@ -112,7 +148,7 @@ final class SocksHttp {
                 total = readPlain(in, contentLength, maxBytes, store);
             }
             long elapsed = System.nanoTime() - start;
-            return new Result(status, store.toByteArray(), total, elapsed);
+            return new Result(status, store.toByteArray(), total, elapsed, location);
         } finally {
             if (sock != null && sock != raw) {
                 try { sock.close(); } catch (IOException ignored) {}

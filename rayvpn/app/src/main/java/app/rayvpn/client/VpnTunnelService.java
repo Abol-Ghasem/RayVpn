@@ -12,6 +12,7 @@ import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 
+import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -201,6 +202,7 @@ public class VpnTunnelService extends VpnService implements CoreCallbackHandler 
             startTraffic();
             setState(STATE_CONNECTED, getString(R.string.svc_ip), profile.id);
             updateNotification(getString(R.string.svc_connected), getString(R.string.svc_ip), true);
+            ReportSync.kick();
             startExitLookup(mine);
         } catch (Exception e) {
             String msg = e.getMessage() == null ? e.toString() : e.getMessage();
@@ -381,6 +383,33 @@ public class VpnTunnelService extends VpnService implements CoreCallbackHandler 
                 return -1L;
             }
         }
+    }
+
+    /**
+     * Marks a socket so it bypasses our tunnel: the report pings must measure the real
+     * path, not the VPN. No-op (harmless) when no tunnel is up. (Named to avoid hiding
+     * the instance method {@code VpnService.protect}.)
+     */
+    static boolean protectSocket(Socket socket) {
+        VpnTunnelService live = running;
+        if (live == null || socket == null) return false;
+        try {
+            return live.protect(socket);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * Loopback SOCKS credentials of the running tunnel, {port, user, pass}, or null when
+     * nothing is connected. Used to reach the ranking host from inside the tunnel.
+     */
+    static String[] tunnelSocks() {
+        VpnTunnelService live = running;
+        if (live == null || !STATE_CONNECTED.equals(state)) return null;
+        int port = live.apiPort;
+        if (port <= 0 || live.apiUser.isEmpty()) return null;
+        return new String[]{String.valueOf(port), live.apiUser, live.apiPass};
     }
 
     public static void requestStop(android.content.Context context) {

@@ -26,5 +26,6 @@ public class RayApp extends Application {
             coreError = t.getClass().getSimpleName() + ": " + t.getMessage();
         }
         ConfigSync.start(this);
+        ReportSync.start(this);
     }
 }
